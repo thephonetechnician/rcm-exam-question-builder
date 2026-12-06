@@ -24,6 +24,7 @@
     select.append(new Option('Not checked',''),new Option('Uploaded','uploaded'),new Option('Partially uploaded','partially-uploaded'),new Option('Not uploaded','not-uploaded'));
     select.options[0].disabled=true;
     select.value=uploadSaves.get(id)??record.uploadStatus??'';
+    select.dataset.uploadStatus=record.uploadStatus??'';
     select.disabled=uploadSaves.has(id);
     feedback.textContent=select.disabled?'Saving…':'';
     select.addEventListener('change',()=>{
@@ -78,6 +79,7 @@
         if(control){
           const record=records.find(r=>r.submissionId===submissionId);
           control.value=record.uploadStatus??'';
+          control.dataset.uploadStatus=control.value;
           $(controlId+'-details').hidden=record.uploadStatus!=='partially-uploaded';
           $(controlId+'-reason').textContent=record.uploadReason??'';
           control.disabled=false;

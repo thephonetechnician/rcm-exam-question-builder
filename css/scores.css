@@ -56,6 +56,24 @@ small { color: var(--muted); font-size: 11px; }
 .admin-submission button { margin: 12px 8px 0 0; }
 .school-upload-status { max-width: 280px; margin-top: 16px; }
 .school-upload-status p:empty { margin: 0; }
+.portal-theme .school-upload-status select[data-upload-status="uploaded"] {
+  --upload-background: #dcfce7;
+  --upload-text: #14532d;
+}
+.portal-theme .school-upload-status select[data-upload-status="not-uploaded"] {
+  --upload-background: #fee2e2;
+  --upload-text: #7f1d1d;
+}
+.portal-theme .school-upload-status select[data-upload-status="partially-uploaded"] {
+  --upload-background: #fef3c7;
+  --upload-text: #713f12;
+}
+.portal-theme .school-upload-status select[data-upload-status]:not([data-upload-status=""]) {
+  background: var(--upload-background);
+  color: var(--upload-text);
+  border-color: var(--upload-text);
+  font-weight: 650;
+}
 textarea { font: inherit; width: 100%; border: 1px solid #ced6e2; border-radius: 7px; padding: 12px; min-height: 90px; }
 select { width: 100%; font: inherit; padding: 12px; min-height: 46px; border: 1px solid #ced6e2; border-radius: 7px; background: white; color: var(--ink); }
 .show-removed { display: flex; align-items: center; gap: 10px; margin: 15px 0; }
