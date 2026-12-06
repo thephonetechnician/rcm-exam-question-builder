@@ -224,9 +224,34 @@ function scoreAdminLogin_(data) {
     return {success:true,token:token,expires:expires};
   });
 }
+function scoreUploadStatus_(event) {
+  if(event.Action==='SchoolPortalUploaded')return 'uploaded';
+  if(event.Action==='SchoolPortalNotUploaded')return 'not-uploaded';
+  return '';
+}
+function scoreSetUploadStatus_(book,data) {
+  return scoreLock_(function(){
+    const admin=scoreAdmin_(data.token);
+    if(data.uploadStatus!=='uploaded'&&data.uploadStatus!=='not-uploaded')throw new Error('Choose Uploaded or Not uploaded.');
+    const record=scoreRead_(book,'ScoreSubmissions').find(function(r){return r.SubmissionID===data.submissionId;});
+    if(!record)throw new Error('Submission not found.');
+    const latest=scoreRead_(book,'ScoreHistory').reverse().find(function(e){return e.SubmissionID===record.SubmissionID&&scoreUploadStatus_(e);});
+    if(!latest||scoreUploadStatus_(latest)!==data.uploadStatus){
+      const action=data.uploadStatus==='uploaded'?'SchoolPortalUploaded':'SchoolPortalNotUploaded';
+      scoreAppend_(book,'ScoreHistory',[[Utilities.getUuid(),new Date().toISOString(),record.SubmissionID,record.CourseRef,action,admin.actor,'']]);
+      SpreadsheetApp.flush();
+    }
+    return {success:true,uploadStatus:data.uploadStatus};
+  });
+}
 function scoreHistory_(book) {
-  const events=scoreRead_(book,'ScoreHistory'),archived={},additions=book.getSheetByName('ScoreAdditions')?scoreRead_(book,'ScoreAdditions'):[];events.forEach(function(e){if(e.Action==='Archived')archived[e.SubmissionID]=e;});
-  return scoreRead_(book,'ScoreSubmissions').map(function(r){const c=JSON.parse(r.CourseJSON);return {submissionId:r.SubmissionID,courseRef:r.CourseRef,course:c,version:Number(r.Version),submittedAt:r.SubmittedAt,lecturerName:r.LecturerName,count:Number(r.RecordCount),additions:additions.filter(function(a){return a.SubmissionID===r.SubmissionID;}).map(function(a){return {name:a.Name,matNo:a.MatNo,registrationType:a.RegistrationType,reason:a.Reason,addedBy:a.AddedBy,addedAt:a.AddedAt,reviewStatus:a.ReviewStatus};}),archived:Boolean(archived[r.SubmissionID]),archive:archived[r.SubmissionID]?{at:archived[r.SubmissionID].Timestamp,reason:archived[r.SubmissionID].Reason,actor:archived[r.SubmissionID].Actor}:null};}).reverse();
+  const events=scoreRead_(book,'ScoreHistory'),archived={},uploadStatuses=new Map(),additions=book.getSheetByName('ScoreAdditions')?scoreRead_(book,'ScoreAdditions'):[];
+  events.forEach(function(e){
+    if(e.Action==='Archived')archived[e.SubmissionID]=e;
+    const status=scoreUploadStatus_(e);
+    if(status)uploadStatuses.set(e.SubmissionID,status);
+  });
+  return scoreRead_(book,'ScoreSubmissions').map(function(r){const c=JSON.parse(r.CourseJSON);return {submissionId:r.SubmissionID,courseRef:r.CourseRef,course:c,version:Number(r.Version),submittedAt:r.SubmittedAt,lecturerName:r.LecturerName,count:Number(r.RecordCount),uploadStatus:uploadStatuses.get(r.SubmissionID)||'',additions:additions.filter(function(a){return a.SubmissionID===r.SubmissionID;}).map(function(a){return {name:a.Name,matNo:a.MatNo,registrationType:a.RegistrationType,reason:a.Reason,addedBy:a.AddedBy,addedAt:a.AddedAt,reviewStatus:a.ReviewStatus};}),archived:Boolean(archived[r.SubmissionID]),archive:archived[r.SubmissionID]?{at:archived[r.SubmissionID].Timestamp,reason:archived[r.SubmissionID].Reason,actor:archived[r.SubmissionID].Actor}:null};}).reverse();
 }
 function scoreArchive_(book,data) {
   return scoreLock_(function(){
@@ -263,6 +288,7 @@ function scoreRouteImpl_(data) {
     case 'score.admin.history':scoreAdmin_(data.token);return {success:true,submissions:scoreHistory_(book)};
     case 'score.admin.snapshot':scoreAdmin_(data.token);const r=scoreRead_(book,'ScoreSubmissions').filter(function(s){return s.SubmissionID===data.submissionId;})[0];if(!r)throw new Error('Submission not found.');return {success:true,snapshot:scoreSnapshot_(book,r)};
     case 'score.admin.archive':return scoreArchive_(book,data);
+    case 'score.admin.upload-status':return scoreSetUploadStatus_(book,data);
     case 'score.admin.logout':scoreAdmin_(data.token);CacheService.getScriptCache().remove('score_admin_'+scoreHash_(data.token));return {success:true};
     default:throw new Error('Unknown score action.');
   }

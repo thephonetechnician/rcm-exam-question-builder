@@ -1,12 +1,62 @@
 (() => {
   'use strict';
   const $=id=>document.getElementById(id);
-  const pageLoads=new Map();let token='',expiryTimer,records=[],selected,archiving=false;
+  const pageLoads=new Map(),uploadSaves=new Map();let token='',expiryTimer,records=[],selected,archiving=false,uploadRevision=0;
   function tell(text){$('admin-message').textContent=text;$('admin-message').hidden=!text;}
-  function reset(){window.AdminNavigation?.stop();pageLoads.clear();token='';clearTimeout(expiryTimer);records=[];window.ScoreClassAdmin?.stop();window.ScoreWorkspace?.stop();window.BrandAdmin?.stop();$('admin-history-list').replaceChildren();$('admin-history-panel').hidden=true;$('admin-login-panel').hidden=false;$('admin-logout').hidden=true;$('archive-dialog').close();}
+  function reset(){window.AdminNavigation?.stop();pageLoads.clear();uploadSaves.clear();token='';clearTimeout(expiryTimer);records=[];window.ScoreClassAdmin?.stop();window.ScoreWorkspace?.stop();window.BrandAdmin?.stop();$('admin-history-list').replaceChildren();$('admin-history-panel').hidden=true;$('admin-login-panel').hidden=false;$('admin-logout').hidden=true;$('archive-dialog').close();}
   async function busy(button,label,fn){const old=button.textContent;button.disabled=true;button.textContent=label;try{await fn();}catch(error){if(/Administrator session expired/i.test(error.message))reset();tell(error.message);}finally{button.disabled=false;button.textContent=old;}}
   async function openPage(page){const key=page==='scoring'||page==='lecturers'?'workspace':page;if(pageLoads.has(key))return;const session=token;const work=(async()=>{try{if(key==='branding')await window.BrandAdmin.start(session);else if(key==='classes')await window.ScoreClassAdmin.start(session);else if(key==='workspace')await window.ScoreWorkspace.start(session);else if(key==='history'){$('admin-history-panel').hidden=false;await history();}}catch(error){if(session===token){pageLoads.delete(key);tell(error.message);}}})();pageLoads.set(key,work);await work;}
-  async function history(){const session=token;const data=await window.ScoreAPI.request({action:'score.admin.history',token:session});if(session!==token)return;records=data.submissions;render();}
+  async function history(){
+    const session=token,revision=uploadRevision;
+    const data=await window.ScoreAPI.request({action:'score.admin.history',token:session});
+    if(session!==token)return;
+    if(revision!==uploadRevision)return history();
+    records=data.submissions;render();
+  }
+  function uploadStatusControl(record){
+    const id=record.submissionId;
+    const field=document.createElement('div');field.className='school-upload-status';
+    const label=document.createElement('label');label.textContent='School portal upload status';
+    const select=document.createElement('select');select.id='school-upload-'+id;label.htmlFor=select.id;
+    const feedback=document.createElement('p');feedback.id=select.id+'-feedback';feedback.setAttribute('role','status');
+    select.setAttribute('aria-describedby',feedback.id);
+    select.append(new Option('Not checked','',false,false),new Option('Uploaded','uploaded'),new Option('Not uploaded','not-uploaded'));
+    select.options[0].disabled=true;
+    select.value=uploadSaves.get(id)??record.uploadStatus??'';
+    select.disabled=uploadSaves.has(id);
+    feedback.textContent=select.disabled?'Saving…':'';
+    select.addEventListener('change',()=>saveUploadStatus(id,select.value));
+    field.append(label,select,feedback);
+    return field;
+  }
+  async function saveUploadStatus(submissionId,uploadStatus){
+    const session=token,controlId='school-upload-'+submissionId;
+    uploadSaves.set(submissionId,uploadStatus);
+    $(controlId).disabled=true;
+    $(controlId+'-feedback').textContent='Saving…';
+    let message;
+    try{
+      const result=await window.ScoreAPI.request({action:'score.admin.upload-status',token:session,submissionId,uploadStatus});
+      if(session!==token)return;
+      uploadRevision++;
+      records.find(r=>r.submissionId===submissionId).uploadStatus=result.uploadStatus;
+      message='Upload status saved.';
+    }catch(error){
+      if(session!==token)return;
+      if(/Administrator session expired/i.test(error.message)){reset();tell(error.message);return;}
+      message='Could not save upload status. '+error.message;
+    }finally{
+      if(session===token){
+        uploadSaves.delete(submissionId);
+        const control=$(controlId);
+        if(control){
+          control.value=records.find(r=>r.submissionId===submissionId).uploadStatus??'';
+          control.disabled=false;
+          $(controlId+'-feedback').textContent=message;
+        }
+      }
+    }
+  }
   function render(){
     const term=$('admin-search').value.trim().toLowerCase();
     const shown=records.filter(r=>[r.course.code,r.course.title,r.course.programme,r.course.level,r.course.session,r.lecturerName].join(' ').toLowerCase().includes(term));
@@ -17,7 +67,7 @@
       const meta=document.createElement('p');meta.textContent=`${r.course.programme} · ${r.course.level} · ${r.course.session} · Semester ${r.course.semester}`;
       const info=document.createElement('p');info.textContent=`Lecturer: ${r.lecturerName} · ${r.count} students · Submitted ${r.submittedAt}`;
       const badge=document.createElement('span');badge.className='badge '+(r.archived?'':'ready');badge.textContent=r.archived?'Archived':'Locked';
-      card.append(title,meta,info,badge);
+      card.append(title,meta,info,badge,uploadStatusControl(r));
       if(r.additions?.length){
         const review=document.createElement('details'),summary=document.createElement('summary');summary.textContent=`Review ${r.additions.length} lecturer-added student${r.additions.length===1?'':'s'}`;review.className='class-create';review.append(summary);
         for(const a of r.additions){const note=document.createElement('p');note.textContent=`${a.name} · ${a.matNo} · ${a.registrationType}. Reason: ${a.reason}. Added by ${a.addedBy} at ${a.addedAt}. ${a.reviewStatus}`;review.append(note);}card.append(review);
