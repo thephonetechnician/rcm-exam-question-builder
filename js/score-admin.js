@@ -2,8 +2,9 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const pageLoads=new Map(),uploadSaves=new Map();let token='',expiryTimer,records=[],selected,archiving=false,uploadRevision=0;
+  let partialSubmissionId;
   function tell(text){$('admin-message').textContent=text;$('admin-message').hidden=!text;}
-  function reset(){window.AdminNavigation?.stop();pageLoads.clear();uploadSaves.clear();token='';clearTimeout(expiryTimer);records=[];window.ScoreClassAdmin?.stop();window.ScoreWorkspace?.stop();window.BrandAdmin?.stop();$('admin-history-list').replaceChildren();$('admin-history-panel').hidden=true;$('admin-login-panel').hidden=false;$('admin-logout').hidden=true;$('archive-dialog').close();}
+  function reset(){window.AdminNavigation?.stop();pageLoads.clear();uploadSaves.clear();token='';clearTimeout(expiryTimer);records=[];window.ScoreClassAdmin?.stop();window.ScoreWorkspace?.stop();window.BrandAdmin?.stop();$('admin-history-list').replaceChildren();$('admin-history-panel').hidden=true;$('admin-login-panel').hidden=false;$('admin-logout').hidden=true;$('archive-dialog').close();$('upload-reason-dialog').close();}
   async function busy(button,label,fn){const old=button.textContent;button.disabled=true;button.textContent=label;try{await fn();}catch(error){if(/Administrator session expired/i.test(error.message))reset();tell(error.message);}finally{button.disabled=false;button.textContent=old;}}
   async function openPage(page){const key=page==='scoring'||page==='lecturers'?'workspace':page;if(pageLoads.has(key))return;const session=token;const work=(async()=>{try{if(key==='branding')await window.BrandAdmin.start(session);else if(key==='classes')await window.ScoreClassAdmin.start(session);else if(key==='workspace')await window.ScoreWorkspace.start(session);else if(key==='history'){$('admin-history-panel').hidden=false;await history();}}catch(error){if(session===token){pageLoads.delete(key);tell(error.message);}}})();pageLoads.set(key,work);await work;}
   async function history(){
@@ -20,37 +21,65 @@
     const select=document.createElement('select');select.id='school-upload-'+id;label.htmlFor=select.id;
     const feedback=document.createElement('p');feedback.id=select.id+'-feedback';feedback.setAttribute('role','status');
     select.setAttribute('aria-describedby',feedback.id);
-    select.append(new Option('Not checked','',false,false),new Option('Uploaded','uploaded'),new Option('Not uploaded','not-uploaded'));
+    select.append(new Option('Not checked',''),new Option('Uploaded','uploaded'),new Option('Partially uploaded','partially-uploaded'),new Option('Not uploaded','not-uploaded'));
     select.options[0].disabled=true;
     select.value=uploadSaves.get(id)??record.uploadStatus??'';
     select.disabled=uploadSaves.has(id);
     feedback.textContent=select.disabled?'Saving…':'';
-    select.addEventListener('change',()=>saveUploadStatus(id,select.value));
-    field.append(label,select,feedback);
+    select.addEventListener('change',()=>{
+      if(select.value==='partially-uploaded'){
+        select.value=record.uploadStatus??'';
+        openUploadReason(record);
+      }else saveUploadStatus(id,select.value);
+    });
+    const details=document.createElement('div');details.id=select.id+'-details';
+    details.hidden=record.uploadStatus!=='partially-uploaded';
+    const reason=document.createElement('p');reason.id=select.id+'-reason';reason.textContent=record.uploadReason??'';
+    const edit=document.createElement('button');edit.type='button';edit.className='button secondary';edit.textContent='Edit reason';
+    edit.addEventListener('click',()=>openUploadReason(record));
+    details.append(reason,edit);
+    field.append(label,select,details,feedback);
     return field;
   }
-  async function saveUploadStatus(submissionId,uploadStatus){
+  function openUploadReason(record){
+    if(uploadSaves.has(record.submissionId))return;
+    partialSubmissionId=record.submissionId;
+    $('upload-reason-summary').textContent=`${record.course.code} · Version ${record.version}`;
+    $('upload-reason').value=record.uploadReason??'';
+    $('upload-reason-feedback').textContent='';
+    $('upload-reason-dialog').showModal();
+  }
+  async function saveUploadStatus(submissionId,uploadStatus,uploadReason=''){
     const session=token,controlId='school-upload-'+submissionId;
     uploadSaves.set(submissionId,uploadStatus);
-    $(controlId).disabled=true;
-    $(controlId+'-feedback').textContent='Saving…';
+    if($(controlId)){
+      $(controlId).disabled=true;
+      $(controlId+'-feedback').textContent='Saving…';
+    }
     let message;
     try{
-      const result=await window.ScoreAPI.request({action:'score.admin.upload-status',token:session,submissionId,uploadStatus});
+      const result=await window.ScoreAPI.request({action:'score.admin.upload-status',token:session,submissionId,uploadStatus,uploadReason});
       if(session!==token)return;
       uploadRevision++;
-      records.find(r=>r.submissionId===submissionId).uploadStatus=result.uploadStatus;
+      const record=records.find(r=>r.submissionId===submissionId);
+      record.uploadStatus=result.uploadStatus;
+      record.uploadReason=result.uploadReason??'';
       message='Upload status saved.';
+      return true;
     }catch(error){
       if(session!==token)return;
       if(/Administrator session expired/i.test(error.message)){reset();tell(error.message);return;}
       message='Could not save upload status. '+error.message;
+      return message;
     }finally{
       if(session===token){
         uploadSaves.delete(submissionId);
         const control=$(controlId);
         if(control){
-          control.value=records.find(r=>r.submissionId===submissionId).uploadStatus??'';
+          const record=records.find(r=>r.submissionId===submissionId);
+          control.value=record.uploadStatus??'';
+          $(controlId+'-details').hidden=record.uploadStatus!=='partially-uploaded';
+          $(controlId+'-reason').textContent=record.uploadReason??'';
           control.disabled=false;
           $(controlId+'-feedback').textContent=message;
         }
@@ -86,6 +115,23 @@
   });});
   $('admin-refresh').addEventListener('click',()=>busy($('admin-refresh'),'Refreshing…',history));
   $('admin-search').addEventListener('input',render);
+  $('cancel-upload-reason').addEventListener('click',()=>$('upload-reason-dialog').close());
+  $('upload-reason-dialog').addEventListener('cancel',event=>{if(uploadSaves.has(partialSubmissionId))event.preventDefault();});
+  $('upload-reason-form').addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(uploadSaves.has(partialSubmissionId))return;
+    const reason=$('upload-reason').value.trim();
+    const feedback=$('upload-reason-feedback');
+    if(!reason){feedback.textContent='Enter a reason for the partial upload.';$('upload-reason').focus();return;}
+    const controls=[$('save-upload-reason'),$('cancel-upload-reason'),$('upload-reason')];
+    controls.forEach(control=>control.disabled=true);
+    feedback.textContent='Saving…';
+    try{
+      const result=await saveUploadStatus(partialSubmissionId,'partially-uploaded',reason);
+      if(result===true)$('upload-reason-dialog').close();
+      else feedback.textContent=result??'';
+    }finally{controls.forEach(control=>control.disabled=false);}
+  });
   $('cancel-archive').addEventListener('click',()=>$('archive-dialog').close());
   $('archive-dialog').addEventListener('cancel',event=>{if(archiving)event.preventDefault();});
   $('archive-form').addEventListener('submit',event=>{event.preventDefault();busy($('confirm-archive'),'Archiving…',async()=>{

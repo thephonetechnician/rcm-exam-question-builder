@@ -225,6 +225,7 @@ function scoreAdminLogin_(data) {
   });
 }
 function scoreUploadStatus_(event) {
+  if(event.Action==='SchoolPortalPartiallyUploaded')return 'partially-uploaded';
   if(event.Action==='SchoolPortalUploaded')return 'uploaded';
   if(event.Action==='SchoolPortalNotUploaded')return 'not-uploaded';
   return '';
@@ -232,16 +233,19 @@ function scoreUploadStatus_(event) {
 function scoreSetUploadStatus_(book,data) {
   return scoreLock_(function(){
     const admin=scoreAdmin_(data.token);
-    if(data.uploadStatus!=='uploaded'&&data.uploadStatus!=='not-uploaded')throw new Error('Choose Uploaded or Not uploaded.');
+    const status=data.uploadStatus;
+    if(!['uploaded','not-uploaded','partially-uploaded'].includes(status))throw new Error('Choose Uploaded, Not uploaded or Partially uploaded.');
+    const reason=status==='partially-uploaded'?scoreText_(data.uploadReason):'';
+    if(status==='partially-uploaded'&&(typeof data.uploadReason!=='string'||!reason||reason.length>500))throw new Error('Enter a reason of 1–500 characters for the partial upload.');
     const record=scoreRead_(book,'ScoreSubmissions').find(function(r){return r.SubmissionID===data.submissionId;});
     if(!record)throw new Error('Submission not found.');
     const latest=scoreRead_(book,'ScoreHistory').reverse().find(function(e){return e.SubmissionID===record.SubmissionID&&scoreUploadStatus_(e);});
-    if(!latest||scoreUploadStatus_(latest)!==data.uploadStatus){
-      const action=data.uploadStatus==='uploaded'?'SchoolPortalUploaded':'SchoolPortalNotUploaded';
-      scoreAppend_(book,'ScoreHistory',[[Utilities.getUuid(),new Date().toISOString(),record.SubmissionID,record.CourseRef,action,admin.actor,'']]);
+    if(!latest||scoreUploadStatus_(latest)!==status||scoreText_(latest.Reason)!==reason){
+      const action=status==='partially-uploaded'?'SchoolPortalPartiallyUploaded':status==='uploaded'?'SchoolPortalUploaded':'SchoolPortalNotUploaded';
+      scoreAppend_(book,'ScoreHistory',[[Utilities.getUuid(),new Date().toISOString(),record.SubmissionID,record.CourseRef,action,admin.actor,reason]]);
       SpreadsheetApp.flush();
     }
-    return {success:true,uploadStatus:data.uploadStatus};
+    return {success:true,uploadStatus:status,uploadReason:reason};
   });
 }
 function scoreHistory_(book) {
@@ -249,9 +253,9 @@ function scoreHistory_(book) {
   events.forEach(function(e){
     if(e.Action==='Archived')archived[e.SubmissionID]=e;
     const status=scoreUploadStatus_(e);
-    if(status)uploadStatuses.set(e.SubmissionID,status);
+    if(status)uploadStatuses.set(e.SubmissionID,{uploadStatus:status,uploadReason:status==='partially-uploaded'?scoreText_(e.Reason):''});
   });
-  return scoreRead_(book,'ScoreSubmissions').map(function(r){const c=JSON.parse(r.CourseJSON);return {submissionId:r.SubmissionID,courseRef:r.CourseRef,course:c,version:Number(r.Version),submittedAt:r.SubmittedAt,lecturerName:r.LecturerName,count:Number(r.RecordCount),uploadStatus:uploadStatuses.get(r.SubmissionID)||'',additions:additions.filter(function(a){return a.SubmissionID===r.SubmissionID;}).map(function(a){return {name:a.Name,matNo:a.MatNo,registrationType:a.RegistrationType,reason:a.Reason,addedBy:a.AddedBy,addedAt:a.AddedAt,reviewStatus:a.ReviewStatus};}),archived:Boolean(archived[r.SubmissionID]),archive:archived[r.SubmissionID]?{at:archived[r.SubmissionID].Timestamp,reason:archived[r.SubmissionID].Reason,actor:archived[r.SubmissionID].Actor}:null};}).reverse();
+  return scoreRead_(book,'ScoreSubmissions').map(function(r){const c=JSON.parse(r.CourseJSON);return {submissionId:r.SubmissionID,courseRef:r.CourseRef,course:c,version:Number(r.Version),submittedAt:r.SubmittedAt,lecturerName:r.LecturerName,count:Number(r.RecordCount),...(uploadStatuses.get(r.SubmissionID)||{uploadStatus:'',uploadReason:''}),additions:additions.filter(function(a){return a.SubmissionID===r.SubmissionID;}).map(function(a){return {name:a.Name,matNo:a.MatNo,registrationType:a.RegistrationType,reason:a.Reason,addedBy:a.AddedBy,addedAt:a.AddedAt,reviewStatus:a.ReviewStatus};}),archived:Boolean(archived[r.SubmissionID]),archive:archived[r.SubmissionID]?{at:archived[r.SubmissionID].Timestamp,reason:archived[r.SubmissionID].Reason,actor:archived[r.SubmissionID].Actor}:null};}).reverse();
 }
 function scoreArchive_(book,data) {
   return scoreLock_(function(){

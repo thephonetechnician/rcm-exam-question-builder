@@ -46,18 +46,29 @@ const history=()=>call({action:'score.admin.history',token:admin.token}).submiss
 const upload={action:'score.admin.upload-status',token:admin.token,submissionId:committed.submissionId,uploadStatus:'uploaded'};
 assert.equal(history()[0].uploadStatus,'');
 assert.throws(()=>call({...upload,token:'fake'}),/Administrator session/);
-assert.throws(()=>call({...upload,uploadStatus:true}),/Choose Uploaded or Not uploaded/);
+assert.throws(()=>call({...upload,uploadStatus:true}),/Choose Uploaded, Not uploaded or Partially uploaded/);
 assert.throws(()=>call({...upload,submissionId:'missing'}),/Submission not found/);
 call({...upload,uploadStatus:'not-uploaded'});
 assert.equal(history()[0].uploadStatus,'not-uploaded');
+const partial={...upload,uploadStatus:'partially-uploaded'};
+for(const uploadReason of [undefined,'  ','a'.repeat(501),123]){
+  assert.throws(()=>call({...partial,uploadReason}),/Enter a reason/);
+}
+call({...partial,uploadReason:'  Portal rejected two rows.  '});
+assert.equal(history()[0].uploadStatus,'partially-uploaded');
+assert.equal(history()[0].uploadReason,'Portal rejected two rows.');
+call({...partial,uploadReason:'One row still needs correction.'});
+assert.equal(history()[0].uploadReason,'One row still needs correction.');
 controls.failTable='ScoreHistory';
 assert.throws(()=>call(upload),/write interruption/);
-assert.equal(history()[0].uploadStatus,'not-uploaded');
+assert.equal(history()[0].uploadStatus,'partially-uploaded');
+assert.equal(history()[0].uploadReason,'One row still needs correction.');
 call(upload);
 const eventCount=sheets.get('ScoreHistory').data.length;
 call(upload);
 assert.equal(sheets.get('ScoreHistory').data.length,eventCount);
 assert.equal(history()[0].uploadStatus,'uploaded');
+assert.equal(history()[0].uploadReason,'');
 assert.equal(load().locked,true);
 const count=sheets.get('ScoreEntries').data.length;
 call({action:'score.admin.archive',token:admin.token,submissionId:committed.submissionId,reason:'Correct an examination score'});
@@ -67,6 +78,7 @@ assert.equal(call({action:'score.admin.snapshot',token:admin.token,submissionId:
 assert.throws(()=>call({action:'score.download',courseRef:'DEMO001',pin:p.pin}),/no current/);
 const second=payload();second.entries[0].ca='0.29';const v2=call(second);assert.equal(v2.version,2);
 assert.equal(history()[0].uploadStatus,'');
+assert.equal(history()[0].uploadReason,'');
 assert.equal(history()[1].uploadStatus,'uploaded');
 call({...upload,uploadStatus:'not-uploaded'});
 assert.equal(history()[0].uploadStatus,'');
