@@ -65,6 +65,8 @@
       const record=records.find(r=>r.submissionId===submissionId);
       record.uploadStatus=result.uploadStatus;
       record.uploadReason=result.uploadReason??'';
+      const filter=$('admin-upload-filter').value;
+      if(filter&&filter!==record.uploadStatus)render();
       message='Upload status saved.';
       return true;
     }catch(error){
@@ -90,8 +92,12 @@
   }
   function render(){
     const term=$('admin-search').value.trim().toLowerCase();
-    const shown=records.filter(r=>[r.course.code,r.course.title,r.course.programme,r.course.level,r.course.session,r.lecturerName].join(' ').toLowerCase().includes(term));
-    if(!shown.length){const p=document.createElement('p');p.className='muted';p.textContent='No submissions match this search.';$('admin-history-list').replaceChildren(p);return;}
+    const filter=$('admin-upload-filter').value;
+    const shown=records.filter(r=>
+      (!filter||r.uploadStatus===filter)&&
+      [r.course.code,r.course.title,r.course.programme,r.course.level,r.course.session,r.lecturerName].join(' ').toLowerCase().includes(term)
+    );
+    if(!shown.length){const p=document.createElement('p');p.className='muted';p.textContent='No submissions match the current filters.';$('admin-history-list').replaceChildren(p);return;}
     $('admin-history-list').replaceChildren(...shown.map(r=>{
       const card=document.createElement('article');card.className='admin-submission';
       const title=document.createElement('h3');title.textContent=`${r.course.code} · ${r.course.title} · Version ${r.version}`;
@@ -117,6 +123,7 @@
   });});
   $('admin-refresh').addEventListener('click',()=>busy($('admin-refresh'),'Refreshing…',history));
   $('admin-search').addEventListener('input',render);
+  $('admin-upload-filter').addEventListener('change',render);
   $('cancel-upload-reason').addEventListener('click',()=>$('upload-reason-dialog').close());
   $('upload-reason-dialog').addEventListener('cancel',event=>{if(uploadSaves.has(partialSubmissionId))event.preventDefault();});
   $('upload-reason-form').addEventListener('submit',async event=>{
