@@ -12,7 +12,21 @@
     const data=await window.ScoreAPI.request({action:'score.admin.history',token:session});
     if(session!==token)return;
     if(revision!==uploadRevision)return history();
-    records=data.submissions;render();
+    records=data.submissions;
+    updateHistoryFilter('programme');
+    updateHistoryFilter('level');
+    render();
+  }
+  function courseFilterValue(record,field){
+    return String(record.course[field]??'').trim();
+  }
+  function updateHistoryFilter(field){
+    const select=$('admin-'+field+'-filter');
+    const selectedValue=select.value;
+    const values=[...new Set(records.map(record=>courseFilterValue(record,field)))].filter(Boolean);
+    values.sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+    select.replaceChildren(select.options[0],...values.map(value=>new Option(value,value)));
+    select.value=values.includes(selectedValue)?selectedValue:'';
   }
   function uploadStatusControl(record){
     const id=record.submissionId;
@@ -67,6 +81,7 @@
       record.uploadReason=result.uploadReason??'';
       const filter=$('admin-upload-filter').value;
       if(filter&&filter!==record.uploadStatus)render();
+      else updateHistoryCount(matchingSubmissions());
       message='Upload status saved.';
       return true;
     }catch(error){
@@ -90,13 +105,25 @@
       }
     }
   }
-  function render(){
+  function matchingSubmissions(){
     const term=$('admin-search').value.trim().toLowerCase();
     const filter=$('admin-upload-filter').value;
-    const shown=records.filter(r=>
+    const programme=$('admin-programme-filter').value;
+    const level=$('admin-level-filter').value;
+    return records.filter(r=>
       (!filter||r.uploadStatus===filter)&&
+      (!programme||courseFilterValue(r,'programme')===programme)&&
+      (!level||courseFilterValue(r,'level')===level)&&
       [r.course.code,r.course.title,r.course.programme,r.course.level,r.course.session,r.lecturerName].join(' ').toLowerCase().includes(term)
     );
+  }
+  function updateHistoryCount(shown){
+    const uploaded=shown.filter(record=>record.uploadStatus==='uploaded').length;
+    $('admin-history-count').textContent=`Showing ${shown.length} of ${records.length} submissions · ${uploaded} uploaded to the school portal in this view`;
+  }
+  function render(){
+    const shown=matchingSubmissions();
+    updateHistoryCount(shown);
     if(!shown.length){const p=document.createElement('p');p.className='muted';p.textContent='No submissions match the current filters.';$('admin-history-list').replaceChildren(p);return;}
     $('admin-history-list').replaceChildren(...shown.map(r=>{
       const card=document.createElement('article');card.className='admin-submission';
@@ -124,6 +151,8 @@
   $('admin-refresh').addEventListener('click',()=>busy($('admin-refresh'),'Refreshing…',history));
   $('admin-search').addEventListener('input',render);
   $('admin-upload-filter').addEventListener('change',render);
+  $('admin-programme-filter').addEventListener('change',render);
+  $('admin-level-filter').addEventListener('change',render);
   $('cancel-upload-reason').addEventListener('click',()=>$('upload-reason-dialog').close());
   $('upload-reason-dialog').addEventListener('cancel',event=>{if(uploadSaves.has(partialSubmissionId))event.preventDefault();});
   $('upload-reason-form').addEventListener('submit',async event=>{
